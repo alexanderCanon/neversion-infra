@@ -1,0 +1,7 @@
+spring_datasource_url      = "jdbc:postgresql://db.<PROJECT_REF>.supabase.co:5432/postgres"
+spring_datasource_username = "postgres"
+spring_datasource_password = "your-database-password"
+auth_api_url               = "https://<PROJECT_REF>.supabase.co"
+auth_admin_key             = "your-supabase-service-role-key"
+neversion_gateway_secret   = "your-gateway-secret-token"
+cors_allowed_origins       = "https://panel.example.com,https://store.example.com,http://localhost:4200,http://localhost:4000"

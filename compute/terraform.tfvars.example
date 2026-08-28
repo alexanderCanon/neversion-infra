@@ -1,0 +1,2 @@
+console_password = "your-admin-console-password"
+ssh_public_key   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@machine"
