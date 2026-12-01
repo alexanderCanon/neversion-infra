@@ -20,7 +20,8 @@ Terraform infrastructure for Neversion backend services deployed on AWS.
 ├── vpc/             # VPC config, IPv6 subnets, route tables, and EICE
 ├── compute/         # EC2 instance, user-data, IAM roles, and ECR repository
 ├── oidc/            # GitHub Actions OIDC provider & IAM deployment role
-└── params/          # SSM Parameter Store entries for application runtime
+├── params/          # SSM Parameter Store entries for application runtime
+└── scripts/         # Operational helper scripts (e.g., production teardown)
 ```
 
 ---
@@ -81,6 +82,58 @@ cp terraform.tfvars.example terraform.tfvars # Fill in your Supabase and applica
 terraform init
 terraform apply
 ```
+
+---
+
+## Teardown (Destroy Production Infrastructure)
+
+To destroy all production resources while **preserving `bootstrap/`** (S3 remote state bucket and DynamoDB lock table), stacks must be torn down in **reverse dependency order**:
+
+`params/` → `oidc/` → `compute/` → `vpc/`
+
+### Option 1: Using the teardown script (Recommended)
+
+1. Preview the destroy plan without deleting anything:
+   ```bash
+   ./scripts/destroy-prod.sh --dry-run
+   ```
+2. Run the interactive teardown (requires typing `destroy-prod` to confirm):
+   ```bash
+   ./scripts/destroy-prod.sh
+   ```
+
+The script verifies active AWS credentials, syncs `force_delete = true` on the ECR repository before destroying `compute/` (so non-empty repositories don't block teardown), and supplies fallback placeholder variables if local `.tfvars` files are absent.
+
+### Option 2: Manual step-by-step destroy
+
+```bash
+# 1. Destroy application SSM parameters
+cd params && terraform init && terraform destroy
+
+# 2. Destroy GitHub Actions OIDC provider & role (must run before compute/)
+cd ../oidc && terraform init && terraform destroy
+
+# 3. Sync ECR force_delete = true, then destroy EC2, IAM roles, and ECR
+cd ../compute && terraform init
+terraform apply -target=aws_ecr_repository.neversion_api
+terraform destroy
+
+# 4. Destroy networking resources (EICE, EIGW, route table, SGs, IPv6 CIDR)
+cd ../vpc && terraform init && terraform destroy
+```
+
+> **Note on `vpc/` teardown**: `aws_default_vpc` and `aws_default_subnet` are adopted default AWS resources, so `terraform destroy` removes them from state without deleting the account's default VPC/subnet. If `aws_vpc_ipv6_cidr_block_association.ipv6` fails with `DependencyViolation` because the default subnet still holds its `/64` IPv6 CIDR block in AWS, disassociate the subnet's IPv6 CIDR in the AWS VPC console (or CLI) and re-run `terraform destroy` in `vpc/`.
+
+### Post-Destroy Manual Cleanup
+
+After Terraform finishes, clean up resources managed outside Terraform:
+
+1. **Tailscale SSM parameter**:
+   ```bash
+   aws ssm delete-parameter --name "/neversion/tailscale-authkey" --region "us-west-2"
+   ```
+2. **Tailscale Admin Console**: Remove the terminated EC2 node from your tailnet.
+3. **GitHub Actions (`alexanderCanon/neversion-api`)**: Disable the deploy workflow or remove the `AWS_OIDC_ROLE_ARN` secret so future pushes to `main` do not fail trying to assume the deleted IAM role.
 
 ---
 
