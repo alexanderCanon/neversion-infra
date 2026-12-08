@@ -93,6 +93,18 @@ To destroy all production resources while **preserving `bootstrap/`** (S3 remote
 
 ### Option 1: Using the teardown script (Recommended)
 
+You can destroy **one module at a time** in reverse dependency order (`params` → `oidc` → `compute` → `vpc`) using `--module`, or omit `--module` to run all four in sequence:
+
+```bash
+# Example: preview and destroy one module at a time
+./scripts/destroy-prod.sh --profile <YOUR_AWS_PROFILE> --module params --dry-run
+./scripts/destroy-prod.sh --profile <YOUR_AWS_PROFILE> --module params
+
+# Then repeat for: oidc, compute, vpc
+```
+
+Or run all modules together:
+
 1. Preview the destroy plan without deleting anything (pass `--profile <name>`, set `AWS_PROFILE`, or let the script prompt you interactively):
    ```bash
    ./scripts/destroy-prod.sh --profile <YOUR_AWS_PROFILE> --dry-run

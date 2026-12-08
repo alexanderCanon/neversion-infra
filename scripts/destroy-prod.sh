@@ -5,9 +5,10 @@ set -euo pipefail
 # while preserving bootstrap/ (S3 remote state bucket + DynamoDB lock table).
 #
 # Usage:
-#   ./scripts/destroy-prod.sh --dry-run                       # Preview destroy plans (prompts for AWS profile if needed)
-#   ./scripts/destroy-prod.sh --profile <name> --dry-run      # Preview using a specific AWS CLI profile
-#   ./scripts/destroy-prod.sh --profile <name>                # Interactive production teardown
+#   ./scripts/destroy-prod.sh --profile <name> --module params --dry-run  # Preview a single module
+#   ./scripts/destroy-prod.sh --profile <name> --module params            # Destroy a single module
+#   ./scripts/destroy-prod.sh --profile <name> --dry-run                  # Preview all modules
+#   ./scripts/destroy-prod.sh --profile <name>                            # Destroy all modules
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -15,6 +16,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DRY_RUN=false
 AUTO_APPROVE=false
 PROFILE="${AWS_PROFILE:-}"
+TARGET_MODULE=""
 
 usage() {
   cat <<EOF
@@ -30,8 +32,9 @@ Preserves:
   - bootstrap/ (S3 remote state bucket & DynamoDB lock table)
 
 Options:
+  --module NAME   Destroy only one module: params, oidc, compute, or vpc (recommended order)
   --profile NAME  AWS CLI profile to use (or set AWS_PROFILE; prompted interactively if unset)
-  --dry-run       Run 'terraform plan -destroy' for each module without destroying
+  --dry-run       Run 'terraform plan -destroy' without destroying
   --auto-approve  Skip per-module Terraform confirmation (still requires initial confirmation)
   -h, --help      Show this help message
 EOF
@@ -39,6 +42,18 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --module|-m)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --module requires a module name (params, oidc, compute, or vpc)." >&2
+        exit 1
+      fi
+      TARGET_MODULE="$2"
+      shift 2
+      ;;
+    --module=*)
+      TARGET_MODULE="${1#*=}"
+      shift
+      ;;
     --profile)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
         echo "Error: --profile requires a profile name." >&2
@@ -105,24 +120,47 @@ fi
 echo "==> Checking active AWS credentials..."
 aws sts get-caller-identity --output table
 
-MODULES=(params oidc compute vpc)
+if [[ -n "$TARGET_MODULE" ]]; then
+  case "$TARGET_MODULE" in
+    params|oidc|compute|vpc)
+      MODULES=("$TARGET_MODULE")
+      ;;
+    bootstrap)
+      echo "Error: bootstrap/ is intentionally protected and not managed by this script." >&2
+      exit 1
+      ;;
+    *)
+      echo "Error: invalid module '$TARGET_MODULE'. Valid modules: params, oidc, compute, vpc." >&2
+      exit 1
+      ;;
+  esac
+else
+  MODULES=(params oidc compute vpc)
+fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
   echo ""
   echo "========================================================================="
   echo "  WARNING: DESTRUCTIVE OPERATION - PRODUCTION INFRASTRUCTURE TEARDOWN"
   echo "========================================================================="
-  echo "This will PERMANENTLY DESTROY the following Terraform stacks:"
-  echo "  - params/   (SSM Parameter Store /app/prod/* secrets & config)"
-  echo "  - oidc/     (GitHub Actions OIDC provider & IAM role)"
-  echo "  - compute/  (EC2 instance, IAM roles, ECR repository & images)"
-  echo "  - vpc/      (EICE, EIGW, IPv6 route tables, SGs, IPv6 CIDR)"
+  if [[ -n "$TARGET_MODULE" ]]; then
+    echo "This will PERMANENTLY DESTROY ONLY the '${TARGET_MODULE}/' Terraform stack."
+    echo "(Recommended teardown order: params -> oidc -> compute -> vpc)"
+    CONFIRM_TOKEN="destroy-${TARGET_MODULE}"
+  else
+    echo "This will PERMANENTLY DESTROY the following Terraform stacks:"
+    echo "  - params/   (SSM Parameter Store /app/prod/* secrets & config)"
+    echo "  - oidc/     (GitHub Actions OIDC provider & IAM role)"
+    echo "  - compute/  (EC2 instance, IAM roles, ECR repository & images)"
+    echo "  - vpc/      (EICE, EIGW, IPv6 route tables, SGs, IPv6 CIDR)"
+    CONFIRM_TOKEN="destroy-prod"
+  fi
   echo ""
   echo "The bootstrap/ stack (S3 state bucket + DynamoDB lock table) will NOT be touched."
   echo "========================================================================="
   echo ""
-  read -r -p "Type 'destroy-prod' to confirm: " CONFIRM
-  if [[ "$CONFIRM" != "destroy-prod" ]]; then
+  read -r -p "Type '${CONFIRM_TOKEN}' to confirm: " CONFIRM
+  if [[ "$CONFIRM" != "$CONFIRM_TOKEN" ]]; then
     echo "Aborted."
     exit 1
   fi
