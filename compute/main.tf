@@ -273,6 +273,7 @@ resource "aws_instance" "app_server" {
 resource "aws_ecr_repository" "neversion_api" {
   name                 = "neversion-api"
   image_tag_mutability = "MUTABLE" # see note below — your workflow pushes :latest on every run
+  force_delete         = true      # Allow `terraform destroy` even when container images exist in ECR
 
   image_scanning_configuration {
     scan_on_push = true
