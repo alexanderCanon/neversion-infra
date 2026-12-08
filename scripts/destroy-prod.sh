@@ -5,14 +5,16 @@ set -euo pipefail
 # while preserving bootstrap/ (S3 remote state bucket + DynamoDB lock table).
 #
 # Usage:
-#   ./scripts/destroy-prod.sh --dry-run   # Preview destroy plans only (no changes)
-#   ./scripts/destroy-prod.sh             # Interactive production teardown
+#   ./scripts/destroy-prod.sh --dry-run                       # Preview destroy plans (prompts for AWS profile if needed)
+#   ./scripts/destroy-prod.sh --profile <name> --dry-run      # Preview using a specific AWS CLI profile
+#   ./scripts/destroy-prod.sh --profile <name>                # Interactive production teardown
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 DRY_RUN=false
 AUTO_APPROVE=false
+PROFILE="${AWS_PROFILE:-}"
 
 usage() {
   cat <<EOF
@@ -28,6 +30,7 @@ Preserves:
   - bootstrap/ (S3 remote state bucket & DynamoDB lock table)
 
 Options:
+  --profile NAME  AWS CLI profile to use (or set AWS_PROFILE; prompted interactively if unset)
   --dry-run       Run 'terraform plan -destroy' for each module without destroying
   --auto-approve  Skip per-module Terraform confirmation (still requires initial confirmation)
   -h, --help      Show this help message
@@ -36,6 +39,18 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --profile)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --profile requires a profile name." >&2
+        exit 1
+      fi
+      PROFILE="$2"
+      shift 2
+      ;;
+    --profile=*)
+      PROFILE="${1#*=}"
+      shift
+      ;;
     --dry-run|--plan)
       DRY_RUN=true
       shift
@@ -62,6 +77,30 @@ for cmd in terraform aws; do
     exit 1
   fi
 done
+
+if [[ -z "$PROFILE" && -z "${AWS_ACCESS_KEY_ID:-}" ]]; then
+  if ! aws sts get-caller-identity >/dev/null 2>&1; then
+    echo "==> No default AWS credentials found."
+    AVAILABLE_PROFILES="$(aws configure list-profiles 2>/dev/null || true)"
+    if [[ -n "$AVAILABLE_PROFILES" ]]; then
+      echo "Available AWS CLI profiles:"
+      while IFS= read -r p; do
+        echo "  - $p"
+      done <<< "$AVAILABLE_PROFILES"
+      echo ""
+    fi
+    read -r -p "Enter AWS profile name to use: " PROFILE
+    if [[ -z "$PROFILE" ]]; then
+      echo "Error: no AWS profile provided. Aborting." >&2
+      exit 1
+    fi
+  fi
+fi
+
+if [[ -n "$PROFILE" ]]; then
+  export AWS_PROFILE="$PROFILE"
+  echo "==> Using AWS_PROFILE=${AWS_PROFILE}"
+fi
 
 echo "==> Checking active AWS credentials..."
 aws sts get-caller-identity --output table
@@ -163,9 +202,13 @@ if [[ "$DRY_RUN" == "true" ]]; then
 else
   echo "==> Production Terraform stacks destroyed successfully (bootstrap/ preserved)."
   echo ""
+  PROFILE_FLAG=""
+  if [[ -n "${AWS_PROFILE:-}" ]]; then
+    PROFILE_FLAG=" --profile ${AWS_PROFILE}"
+  fi
   echo "Manual post-destroy cleanup reminders:"
   echo "  1. Delete manual SSM parameter (if no longer needed):"
-  echo "     aws ssm delete-parameter --name /neversion/tailscale-authkey --region us-west-2"
+  echo "     aws ssm delete-parameter --name /neversion/tailscale-authkey --region us-west-2${PROFILE_FLAG}"
   echo "  2. Remove the terminated EC2 node from the Tailscale admin console."
   echo "  3. Disable/remove deployment workflows or AWS_OIDC_ROLE_ARN in alexanderCanon/neversion-api."
 fi

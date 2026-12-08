@@ -93,13 +93,13 @@ To destroy all production resources while **preserving `bootstrap/`** (S3 remote
 
 ### Option 1: Using the teardown script (Recommended)
 
-1. Preview the destroy plan without deleting anything:
+1. Preview the destroy plan without deleting anything (pass `--profile <name>`, set `AWS_PROFILE`, or let the script prompt you interactively):
    ```bash
-   ./scripts/destroy-prod.sh --dry-run
+   ./scripts/destroy-prod.sh --profile <YOUR_AWS_PROFILE> --dry-run
    ```
 2. Run the interactive teardown (requires typing `destroy-prod` to confirm):
    ```bash
-   ./scripts/destroy-prod.sh
+   ./scripts/destroy-prod.sh --profile <YOUR_AWS_PROFILE>
    ```
 
 The script verifies active AWS credentials, syncs `force_delete = true` on the ECR repository before destroying `compute/` (so non-empty repositories don't block teardown), and supplies fallback placeholder variables if local `.tfvars` files are absent.
